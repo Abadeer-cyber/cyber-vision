@@ -62,6 +62,60 @@ window.setBackground = (hidden) => {
 Object.defineProperty(navigator, 'canShare', {configurable:true, value: () => false});
 """
 
+MOVING_INPUT = """
+window.streams = [];
+window.inputs = { notification: 'live', fixedClock: false, frozen: false, acquisitions: 0 };
+const prototype = HTMLVideoElement.prototype;
+const nativeRequest = prototype.requestVideoFrameCallback;
+const currentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+const nativeQuality = prototype.getVideoPlaybackQuality;
+Object.defineProperty(prototype, 'currentTime', {
+  configurable: true,
+  get() { return inputs.fixedClock ? 0 : currentTime.get.call(this); },
+  set(value) { currentTime.set.call(this, value); }
+});
+prototype.getVideoPlaybackQuality = function () {
+  return inputs.fixedClock ? { totalVideoFrames: 0, droppedVideoFrames: 0 } : nativeQuality?.call(this);
+};
+if (nativeRequest) {
+  prototype.requestVideoFrameCallback = function (callback) {
+    return nativeRequest.call(this, (now, metadata) => {
+      if (inputs.notification === 'off') return;
+      callback(now, inputs.notification === 'fixed' ? { presentedFrames: 1, mediaTime: 0 } : metadata);
+    });
+  };
+}
+Object.defineProperty(MediaDevices.prototype, 'getUserMedia', { value: async ({ video, audio }) => {
+  inputs.acquisitions++;
+  if (audio !== false) throw new Error('Audio must remain disabled');
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 480;
+  const context = canvas.getContext('2d');
+  const stream = canvas.captureStream(30);
+  const [track] = stream.getVideoTracks();
+  track.getSettings = () => ({ facingMode: video.facingMode.exact });
+  let frame = 0;
+  const paint = () => {
+    context.fillStyle = '#07101e';
+    context.fillRect(0, 0, 640, 480);
+    context.fillStyle = frame % 2 ? '#fff' : '#40d3b0';
+    context.fillRect(32 + (frame % 8) * 58, 46, 140, 344);
+    context.fillStyle = '#c87732';
+    context.fillRect(29, 390 - (frame % 5) * 54, 84, 65);
+    frame++;
+  };
+  paint();
+  const timer = setInterval(() => {
+    if (track.readyState === 'ended') clearInterval(timer);
+    else if (!inputs.frozen) paint();
+  }, 110);
+  streams.push(stream);
+  return stream;
+}});
+Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false });
+"""
+
 
 def capture(page, suffix):
     page.locator("#capture").click()
@@ -91,7 +145,8 @@ def start(page):
 
 def perf_sample(page):
     result = page.locator("#performance").inner_text()
-    return tuple(map(float, re.search(r"([\d.]+) FPS · ([\d.]+) ms", result).groups()))
+    fps, cost = re.search(r"([\d.]+) FPS(?: · ([\d.]+) ms)?", result).groups()
+    return float(fps), float(cost) if cost else None
 
 
 def set_perf(page):
@@ -129,8 +184,13 @@ def smoke(browser, url):
                           ("暗視風", "night"), ("マトリックス", "matrix")]:
         page.get_by_role("button", name=label, exact=True).click()
         expect(page.locator("#capture")).to_be_enabled()
-        assert page.locator("#output").evaluate("""canvas => {
-          const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        layer = page.locator("#video" if suffix == "normal" else "#output")
+        assert layer.evaluate("""source => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 40;
+          const context = canvas.getContext('2d');
+          context.drawImage(source, 0, 0, 40, 40);
+          const data = context.getImageData(0, 0, 40, 40).data;
           return data.some((value, index) => index % 4 !== 3 && value > 0);
         }""")
         if suffix == "night":
@@ -262,7 +322,11 @@ def interrupted_video_and_csp(browser, url):
         page.goto(url)
         page.evaluate("cameraCase = 'no-back'")
         start(page)
+        page.locator("#settings").click()
+        page.locator("#diagnostics summary").click()
+        expect(page.locator("#diag-method")).to_contain_text("rAF")
         assert page.evaluate("canceledFrame")
+        page.locator("#settings-dialog [data-close]").click()
         expect(page.locator("#camera-label")).to_have_text("前面カメラ")
         assert page.evaluate("requests.length === 2 && !requests[1].video.facingMode")
         page.locator("#flip").click()
@@ -290,6 +354,142 @@ def interrupted_video_and_csp(browser, url):
     finally:
         context.close()
     print("動画フレーム通知停止時の復帰、ページ離脱時の解放、CSPによる接続拒否: 確認済み", flush=True)
+
+
+def assert_moving_pixels(page, selector, minimum=3):
+    frames = page.locator(selector).evaluate("""async source => {
+      const canvas = document.createElement('canvas');
+      canvas.width = source.videoWidth || source.width;
+      canvas.height = source.videoHeight || source.height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const signatures = new Set();
+      for (let i = 0; i < 7; i++) {
+        context.drawImage(source, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let hash = 2166136261;
+        let nonzero = false;
+        for (let i = 0; i < pixels.length; i += 12) {
+          const rgb = (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2];
+          hash = Math.imul(hash ^ rgb, 16777619);
+          nonzero ||= rgb !== 0;
+        }
+        if (nonzero) signatures.add(hash);
+        await new Promise(resolve => setTimeout(resolve, 135));
+      }
+      return signatures.size;
+    }""")
+    assert frames >= minimum, (selector, frames)
+
+
+def open_diagnostics(page):
+    page.locator("#settings").click()
+    if not page.locator("#diagnostics").evaluate("element => element.open"):
+        page.locator("#diagnostics summary").click()
+
+
+def moving_video(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    page = context.new_page()
+    errors, requests, sockets = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda request: requests.append((request.method, request.url)))
+    page.on("websocket", lambda socket: sockets.append(socket.url))
+    page.add_init_script(MOVING_INPUT)
+    try:
+        page.goto(url, wait_until="networkidle")
+        initial = len(requests)
+        start(page)
+        expect(page.locator("#video")).to_be_visible()
+        expect(page.locator("#output")).to_be_hidden()
+        assert page.locator("#video").evaluate("v => v.autoplay && v.muted && v.playsInline")
+        assert_moving_pixels(page, "#video")
+        first = page.locator("#video").screenshot()
+        page.wait_for_timeout(240)
+        assert page.locator("#video").screenshot() != first
+        page.locator("#capture").click()
+        expect(page.locator("#photo-dialog")).to_be_visible()
+        assert page.locator("#photo").evaluate("""async image => {
+          await image.decode();
+          return image.naturalWidth === 640 && image.naturalHeight === 480;
+        }""")
+        page.locator("#photo-dialog [data-close]").click()
+        for label in ["輪郭線", "ネオン線画", "暗視風", "マトリックス"]:
+            page.get_by_role("button", name=label, exact=True).click()
+            expect(page.locator("#capture")).to_be_enabled()
+            assert_moving_pixels(page, "#output")
+            print(f"{label}: 出力画素の変化を確認", flush=True)
+            assert page.locator("#video").evaluate("""v => {
+              const rect = v.getBoundingClientRect();
+              return rect.width > 50 && rect.height > 50 && getComputedStyle(v).opacity === '1' && !v.paused;
+            }""")
+        page.locator("#flip").click()
+        expect(page.locator("#camera-label")).to_have_text("前面カメラ")
+        expect(page.locator("#status")).to_have_text("動作中")
+        expect(page.locator("#capture")).to_be_enabled()
+        assert page.evaluate("streams.length === 2 && streams[0].getTracks()[0].readyState === 'ended'")
+        assert_moving_pixels(page, "#output")
+
+        page.evaluate("inputs.notification = 'off'")
+        open_diagnostics(page)
+        expect(page.locator("#diag-method")).to_contain_text("rAF")
+        page.locator("#settings-dialog [data-close]").click()
+        assert_moving_pixels(page, "#output")
+        # Native notifications keep arriving in this new stream, but their metadata and both video clocks are fixed.
+        page.evaluate("() => { inputs.notification = 'fixed'; inputs.fixedClock = true; }")
+        page.locator("#flip").click()
+        expect(page.locator("#camera-label")).to_have_text("背面カメラ")
+        expect(page.locator("#capture")).to_be_enabled()
+        open_diagnostics(page)
+        expect(page.locator("#diag-method")).to_contain_text("rAF")
+        expect(page.locator("#diag-time")).to_have_text("0.00 秒")
+        assert int(page.locator("#diag-notifications").inner_text()) > 0
+        page.locator("#settings-dialog [data-close]").click()
+        for _ in range(5):
+            assert_moving_pixels(page, "#output")
+        expect(page.locator("#status")).to_have_text("動作中")
+
+        page.evaluate("inputs.frozen = true")
+        expect(page.locator("#message")).to_contain_text("元のカメラ映像の更新を確認できません", timeout=7000)
+        expect(page.locator("#toggle")).to_contain_text("カメラ再開")
+        assert page.evaluate("streams.length === 3 && streams.every(s => s.getTracks()[0].readyState === 'ended')")
+        open_diagnostics(page)
+        expect(page.locator("#diag-error")).to_contain_text("入力更新タイムアウト")
+        page.locator("#settings-dialog [data-close]").click()
+        page.evaluate("() => { inputs.frozen = false; inputs.fixedClock = false; inputs.notification = 'live'; }")
+        start(page)
+        assert_moving_pixels(page, "#output")
+        assert page.evaluate("streams.length === 4")
+
+        page.evaluate("""async () => {
+          const { Renderer } = await import('./js/core/renderer.js');
+          const draw = Renderer.prototype.render;
+          Renderer.prototype.render = () => {};
+          window.restoreDraw = () => { Renderer.prototype.render = draw; };
+        }""")
+        assert_moving_pixels(page, "#video")
+        expect(page.locator("#message")).to_contain_text("加工映像の描画が止まりました", timeout=7000)
+        assert page.evaluate("streams.length === 4 && streams.every(s => s.getTracks()[0].readyState === 'ended')")
+        page.evaluate("restoreDraw()")
+        start(page)
+        assert_moving_pixels(page, "#output")
+        page.locator("#toggle").click()
+        assert not errors and not sockets, (errors, sockets)
+        assert len([target for method, target in requests if not target.startswith("blob:")]) == initial
+        print("動く模擬映像: 全5モードで画素更新、切替・通知停止・時刻停止・両種の停止検知と手動再開・追加通信0件", flush=True)
+    except Exception:
+        print(page.evaluate("""() => {
+          const v = document.querySelector('#video');
+          return {
+            status: document.querySelector('#status').textContent,
+            message: document.querySelector('#message').textContent,
+            video: { paused: v.paused, readyState: v.readyState, width: v.videoWidth, time: v.currentTime },
+            acquisitions: inputs.acquisitions,
+            tracks: streams.map(s => s.getTracks().map(t => t.readyState))
+          };
+        }"""), flush=True)
+        raise
+    finally:
+        context.close()
 
 
 def pixels_and_manifest(browser, url):
@@ -362,8 +562,9 @@ def measure(browser, url, duration):
         for _ in range(4):
             page.wait_for_timeout(500)
             samples.append(perf_sample(page))
-        print(f"{label}: {statistics.median(fps for fps, _ in samples):.1f} FPS / "
-              f"{statistics.median(ms for _, ms in samples):.1f} ms/frame", flush=True)
+        costs = [ms for _, ms in samples if ms is not None]
+        cost_label = f" / {statistics.median(costs):.1f} ms/frame" if costs else ""
+        print(f"{label}: {statistics.median(fps for fps, _ in samples):.1f} FPS{cost_label}", flush=True)
     if duration:
         page.get_by_role("button", name="ネオン線画", exact=True).click()
         session = context.new_cdp_session(page)
@@ -396,6 +597,7 @@ def measure(browser, url, duration):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=int, default=0, help="ネオン線画の連続動作検証秒数")
+    parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
     args = parser.parse_args()
     handler = partial(ProjectHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -404,10 +606,15 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/cyber-vision/"
         try:
             with sync_playwright() as playwright:
+                if args.engine == "webkit":
+                    with playwright.webkit.launch() as browser:
+                        moving_video(browser, url)
+                    return
                 browser = playwright.chromium.launch(
                     executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
                     args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
                 )
+                moving_video(browser, url)
                 smoke(browser, url)
                 interrupted_video_and_csp(browser, url)
                 pixels_and_manifest(browser, url)

@@ -67,6 +67,23 @@ test('カメラ切替は旧トラックを取得前に停止し、endedも全ト
   assert.equal(front.extra.readyState, 'ended');
 });
 
+test('インライン再生の属性をセットしてからストリームを接続し、playを呼ぶ', async () => {
+  const stream = source('environment');
+  let attached;
+  const video = {
+    pause() {},
+    set srcObject(value) {
+      if (value) assert.ok(this.autoplay && this.defaultMuted && this.muted && this.playsInline);
+      attached = value;
+    },
+    async play() { assert.equal(attached, stream); }
+  };
+  const camera = new Camera(video, async () => stream, () => {});
+  await camera.start('environment');
+  assert.equal(camera.state, 'active');
+  camera.stop();
+});
+
 test('背面が指定できない端末は初回に既定入力を使い、明示的な切替は指定方向を維持する', async () => {
   const front = source('user');
   let calls = 0;
@@ -289,29 +306,39 @@ test('同期モードの設定変更は Canvas を維持し、停止時に表示
   assert.equal(output.height, 1);
 });
 
-test('rAFフォールバックでは同じ動画再生時刻を再処理しない', (t) => {
+test('rAFフォールバックは動画再生時刻が止まっても FPS 上限を守って再描画する', (t) => {
   let callback;
   let canceled;
   let frames = 0;
   const previousSchedule = globalThis.requestAnimationFrame;
   const previousCancel = globalThis.cancelAnimationFrame;
+  const previousDocument = globalThis.document;
   globalThis.requestAnimationFrame = (next) => { callback = next; return 42; };
   globalThis.cancelAnimationFrame = (handle) => { canceled = handle; };
   t.after(() => {
     globalThis.requestAnimationFrame = previousSchedule;
     globalThis.cancelAnimationFrame = previousCancel;
+    if (previousDocument) globalThis.document = previousDocument;
+    else delete globalThis.document;
   });
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: Uint8Array.of(1) }) })
+  }) };
   const video = { readyState: 2, videoWidth: 640, currentTime: 0 };
   const loop = new FrameLoop(video, () => 20, () => { frames++; });
   loop.start();
   callback(0);
-  callback(100);
+  callback(9);
   assert.equal(frames, 1);
+  callback(100);
+  assert.equal(frames, 2);
+  assert.equal(loop.stats.updatedAt, 0);
   video.currentTime = 1;
   callback(150);
-  assert.equal(frames, 2);
+  assert.equal(frames, 3);
+  assert.equal(loop.stats.updatedAt, 150);
   loop.stop();
   assert.equal(canceled, 42);
   callback(200);
-  assert.equal(frames, 2);
+  assert.equal(frames, 3);
 });

@@ -1,10 +1,10 @@
 import { cameraUnavailable, canShareFile } from './core/capabilities.js';
 import { Camera } from './core/camera.js';
-import { FrameLoop } from './core/frame-loop.js';
+import { FrameLoop, videoHasFrame } from './core/frame-loop.js';
 import { PerformanceMonitor } from './core/performance.js';
-import { Renderer } from './core/renderer.js';
+import { Renderer, snapshotVideo } from './core/renderer.js';
 import { modes } from './core/mode-registry.js';
-import { defaults, ranges, normalize, loadSettings, saveSettings } from './core/settings.js';
+import { defaults, qualities, ranges, normalize, loadSettings, saveSettings } from './core/settings.js';
 import { encodePng, photoName } from './core/export.js';
 
 const byId = (id) => document.getElementById(id);
@@ -16,6 +16,9 @@ const capture = byId('capture');
 const status = byId('status');
 const message = byId('message');
 const performanceOutput = byId('performance');
+const diagnostics = byId('diagnostics');
+const view = video.closest('.view');
+const stallTimeout = 4000;
 const canvasAvailable = Boolean(output.getContext('2d', { alpha: false }));
 const unsupported = cameraUnavailable() || (canvasAvailable ? '' : 'このブラウザーは Canvas 2D に対応していません。');
 
@@ -25,25 +28,29 @@ let selected = modes.get('normal');
 let ready = false;
 let exporting = false;
 let photoGeneration = 0;
-let lastDisplay = -Infinity;
 let dimensions = '';
 let notice = unsupported;
+let heartbeat;
+let draws = 0;
+let lastDrawAt = null;
+let modeStartedAt;
+const isProcessed = () => selected.id !== 'normal';
+const isMirrored = () => settings.mirror && activeFacing === 'user';
 
 const performanceMonitor = new PerformanceMonitor();
-const failRendering = () => camera.stop('映像の処理に失敗しました。もう一度カメラを開始してください。');
+const failRendering = (error) => camera.fail(
+  '映像の処理に失敗しました。「カメラ再開」を押してください。', error?.name || 'Error'
+);
 const renderer = new Renderer(output, (cost, width, height) => {
   ready = true;
   dimensions = `${width} × ${height}`;
-  const now = performance.now();
-  performanceMonitor.record(now, cost, performanceMonitor.limits(settings).fps, settings.speed === 'auto');
-  if (now - lastDisplay >= 250) {
-    updatePerformance();
-    lastDisplay = now;
-  }
+  lastDrawAt = performance.now();
+  draws++;
+  performanceMonitor.record(lastDrawAt, cost, performanceMonitor.limits(settings).fps, settings.speed === 'auto');
   capture.disabled = exporting;
 }, failRendering);
-const loop = new FrameLoop(video, () => performanceMonitor.limits(settings).fps, () => {
-  renderer.render(video, performanceMonitor.limits(settings).edge, settings.mirror && activeFacing === 'user');
+const loop = new FrameLoop(video, () => isProcessed() ? performanceMonitor.limits(settings).fps : 0, () => {
+  renderer.render(video, performanceMonitor.limits(settings).edge, isMirrored());
 }, failRendering);
 let activeFacing;
 const camera = new Camera(video, (constraints) => navigator.mediaDevices.getUserMedia(constraints), (state, detail) => {
@@ -51,9 +58,14 @@ const camera = new Camera(video, (constraints) => navigator.mediaDevices.getUser
   if (detail === undefined) { updateControls(); return; }
   if (state === 'active') {
     activeFacing = camera.actualFacing;
-    renderer.activate(selected, settings);
+    draws = 0;
+    lastDrawAt = null;
+    activateView();
     loop.start();
+    heartbeat = setInterval(checkVideo, 250);
+    checkVideo();
   } else {
+    clearInterval(heartbeat);
     resetDisplay();
     loop.stop();
     if (canvasAvailable) renderer.stop();
@@ -65,8 +77,8 @@ const camera = new Camera(video, (constraints) => navigator.mediaDevices.getUser
 function updatePerformance() {
   performanceOutput.hidden = !settings.performance;
   if (!settings.performance) return;
-  const fps = performanceMonitor.fps;
-  const cost = performanceMonitor.cost;
+  const fps = displayedFps();
+  const cost = isProcessed() ? performanceMonitor.cost : null;
   const parts = [];
   if (video.videoWidth && camera.state === 'active') parts.push(`入力 ${video.videoWidth} × ${video.videoHeight}`);
   if (dimensions) parts.push(`処理 ${dimensions}`);
@@ -74,12 +86,67 @@ function updatePerformance() {
   if (cost !== null) parts.push(`${cost.toFixed(1)} ms/フレーム`);
   performanceOutput.textContent = parts.join(' · ') || '計測待ち';
 }
+function displayedFps(now = performance.now()) {
+  if (camera.state !== 'active') return null;
+  return isProcessed() ? performanceMonitor.rate.value(now) : loop.stats?.sourceRate.value(now) ?? null;
+}
+function updateDiagnostics(now = performance.now()) {
+  if (!diagnostics.open) return;
+  const stats = loop.stats;
+  const method = stats?.method === 'video' ? '動画フレーム通知' : '描画フレーム通知（rAF）';
+  const age = (at) => at == null ? '未計測' : `${(Math.max(0, now - at) / 1000).toFixed(1)} 秒`;
+  const fps = displayedFps(now);
+  const time = camera.state === 'active' ? video.currentTime : stats?.time;
+  const values = {
+    camera: status.textContent,
+    video: !video.srcObject ? '停止中' : video.ended ? '終了' :
+      video.paused ? '一時停止' : videoHasFrame(video) ? '再生中' : 'フレーム待ち',
+    time: Number.isFinite(time) ? `${time.toFixed(2)} 秒` : '未計測',
+    notifications: stats?.notifications ?? 0,
+    draws,
+    'source-age': age(stats?.updatedAt),
+    'draw-age': age(lastDrawAt),
+    method: !stats ? '未開始' : isProcessed() ? `Canvas · ${method}` : `video 直接表示 · 監視は${method}`,
+    fps: fps == null ? '未計測' : `${fps.toFixed(1)} FPS`,
+    error: camera.lastError || notice || 'なし'
+  };
+  for (const [key, value] of Object.entries(values)) byId(`diag-${key}`).textContent = value;
+}
+function checkVideo() {
+  const now = performance.now();
+  const stats = loop.stats;
+  if (now - (stats.updatedAt ?? stats.startedAt) >= stallTimeout) {
+    camera.fail('元のカメラ映像の更新を確認できません。「カメラ再開」を押してください。', '入力更新タイムアウト');
+    return;
+  }
+  if (isProcessed() && now - Math.max(lastDrawAt ?? 0, modeStartedAt) >= stallTimeout) {
+    camera.fail('加工映像の描画が止まりました。「カメラ再開」を押してください。', '加工描画タイムアウト');
+    return;
+  }
+  if (!isProcessed()) {
+    ready = videoHasFrame(video) && !video.paused;
+    capture.disabled = !ready || exporting;
+  }
+  updatePerformance();
+  updateDiagnostics(now);
+}
 function resetDisplay() {
   ready = false;
   dimensions = '';
-  lastDisplay = -Infinity;
   performanceMonitor.reset();
   updatePerformance();
+}
+function activateView() {
+  resetDisplay();
+  modeStartedAt = performance.now();
+  view.toggleAttribute('data-processed', isProcessed());
+  output.hidden = !isProcessed();
+  video.classList.toggle('mirrored', isMirrored());
+  if (isProcessed()) renderer.activate(selected, settings);
+  else {
+    renderer.stop();
+    ready = videoHasFrame(video) && !video.paused;
+  }
 }
 function updateControls() {
   const { state, pending, actualFacing } = camera;
@@ -88,17 +155,21 @@ function updateControls() {
   status.textContent = unsupported ? '利用不可' : {
     idle: pending ? '取得の終了待ち' : '待機中', starting: '起動中', active: '動作中', error: '確認が必要'
   }[state];
-  toggle.textContent = running ? '■ カメラ停止' : '▶ カメラ開始';
+  toggle.textContent = running ? '■ カメラ停止' : state === 'error' ? '▶ カメラ再開' : '▶ カメラ開始';
   toggle.disabled = Boolean(unsupported || (pending && !running));
   flip.disabled = Boolean(unsupported || pending);
   capture.disabled = !ready || exporting;
   byId('placeholder').hidden = state === 'active';
   byId('placeholder').querySelector('h2').textContent = state === 'starting' ? 'カメラを起動しています' : 'カメラは停止中';
-  byId('placeholder').querySelector('p').textContent = state === 'starting' ? 'カメラの使用を許可してください。' : '「カメラ開始」を押すと映像を表示します。';
+  byId('placeholder').querySelector('p').textContent = {
+    starting: 'カメラの使用を許可してください。',
+    error: '「カメラ再開」を押すともう一度接続します。'
+  }[state] || '「カメラ開始」を押すと映像を表示します。';
   byId('camera-label').textContent = state === 'active' && !actualFacing ? '既定のカメラ' :
     (actualFacing || facing) === 'user' ? '前面カメラ' : '背面カメラ';
   message.hidden = !notice;
   message.textContent = notice;
+  updateDiagnostics();
 }
 toggle.addEventListener('click', () => {
   if (camera.state === 'active' || camera.state === 'starting') camera.stop();
@@ -130,11 +201,8 @@ for (const mode of modes.values()) {
     if (selected === mode) return;
     selected = mode;
     refreshMode();
-    if (camera.state === 'active') {
-      resetDisplay();
-      renderer.activate(selected, settings);
-      updateControls();
-    }
+    if (camera.state === 'active') activateView();
+    updateControls();
   });
   byId('modes').append(button);
   modeButtons.set(mode.id, button);
@@ -143,7 +211,11 @@ refreshMode();
 
 const settingsDialog = byId('settings-dialog');
 const photoDialog = byId('photo-dialog');
-byId('settings').addEventListener('click', () => settingsDialog.showModal());
+byId('settings').addEventListener('click', () => {
+  settingsDialog.showModal();
+  updateDiagnostics();
+});
+diagnostics.addEventListener('toggle', () => updateDiagnostics());
 for (const dialog of [settingsDialog, photoDialog]) {
   dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
 }
@@ -199,8 +271,11 @@ function applySettings(value, displayOnly = false) {
   saveSettings(settings);
   if (!displayOnly && camera.state === 'active') {
     if (settings.quality !== previous.quality || settings.speed !== previous.speed) resetDisplay();
-    ready = false;
-    renderer.updateSettings(settings);
+    video.classList.toggle('mirrored', isMirrored());
+    if (isProcessed()) {
+      ready = false;
+      renderer.updateSettings(settings);
+    } else ready = videoHasFrame(video) && !video.paused;
     updateControls();
   }
   refreshSettings();
@@ -231,8 +306,10 @@ capture.addEventListener('click', async () => {
   const generation = photoGeneration;
   const takenAt = new Date();
   const filename = photoName(takenAt, selected.id);
+  let snapshot;
   try {
-    const blob = await encodePng(output);
+    if (!isProcessed()) snapshot = snapshotVideo(video, qualities[settings.quality], isMirrored());
+    const blob = await encodePng(snapshot ?? output);
     if (generation !== photoGeneration) return;
     clearPhoto();
     photoUrl = URL.createObjectURL(blob);
@@ -253,6 +330,7 @@ capture.addEventListener('click', async () => {
       updateControls();
     }
   } finally {
+    if (snapshot) snapshot.width = snapshot.height = 0;
     exporting = false;
     updateControls();
   }

@@ -5,6 +5,18 @@ export function fitSize(width, height, limit) {
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
 }
 
+function drawVideo(context, video, width, height, mirror) {
+  context.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? width : 0, 0);
+  context.drawImage(video, 0, 0, width, height);
+}
+
+export function snapshotVideo(video, limit, mirror) {
+  const canvas = createCanvas();
+  [canvas.width, canvas.height] = fitSize(video.videoWidth, video.videoHeight, limit);
+  drawVideo(canvas.getContext('2d', { alpha: false }), video, canvas.width, canvas.height, mirror);
+  return canvas;
+}
+
 export class Renderer {
   #session;
   #job;
@@ -66,8 +78,7 @@ export class Renderer {
       session.height = source.height = buffer.height = height;
       mode.resize?.(width, height);
     }
-    input.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? width : 0, 0);
-    input.drawImage(video, 0, 0, width, height);
+    drawVideo(input, video, width, height, mirror);
     context.fillStyle = '#000';
     context.fillRect(0, 0, width, height);
     let pixels;

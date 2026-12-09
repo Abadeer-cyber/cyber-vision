@@ -59,10 +59,30 @@ button[aria-pressed="true"] { color: var(--mint); border-color: var(--mint); bac
   overflow: hidden;
   background: #030b10;
 }
-.view canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
-video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.source-view { position: absolute; inset: 0; overflow: hidden; background: #030b10; }
+.source-view video, .view canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+.source-view video.mirrored { transform: scaleX(-1); }
+.source-label { display: none; }
+.view[data-processed] .source-view {
+  inset: auto 8px 8px auto;
+  z-index: 1;
+  width: clamp(84px, 24%, 160px);
+  height: clamp(66px, 30%, 104px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.view[data-processed] .source-label {
+  display: block;
+  position: absolute;
+  bottom: 3px;
+  inset-inline-start: 3px;
+  padding: 2px 5px;
+  background: var(--bg);
+  font-size: .66rem;
+}
 .placeholder {
   position: absolute; inset: 0;
+  z-index: 2;
   display: grid; align-content: center; justify-items: center; gap: 13px;
   text-align: center;
   padding: 16px;
@@ -89,6 +109,11 @@ footer {
 dialog { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 13px; width: min(540px, 92vw); max-height: 88vh; max-height: 88dvh; overflow: auto; padding: 16px; }
 dialog::backdrop { background: #000b; }
 #fields { margin: 8px 0 16px; }
+#diagnostics { margin-top: 16px; border-top: 1px solid var(--line); }
+#diagnostics summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+#diagnostics dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; font-size: .85rem; }
+#diagnostics dt { color: var(--dim); }
+#diagnostics dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .field { display: grid; grid-template-columns: 1fr minmax(100px, 45%); align-items: center; gap: 8px; min-height: 48px; border-bottom: 1px solid var(--line); }
 .field span { font-size: .9rem; }
 .field input { accent-color: var(--mint); width: 100%; margin: 0; min-height: 44px; }

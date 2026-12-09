@@ -13,15 +13,18 @@
 </head>
 <body>
 <header>
-  <div class="brand"><img src="./assets/icons/vision.svg" alt="" width="42" height="42"><div><h1>CYBER <span>VISION</span></h1><small>リアルタイム映像処理 · Ver.0.1.0</small></div></div>
+  <div class="brand"><img src="./assets/icons/vision.svg" alt="" width="42" height="42"><div><h1>CYBER <span>VISION</span></h1><small>リアルタイム映像処理 · Ver.0.1.1</small></div></div>
   <div class="head-actions"><output id="status" aria-live="polite" data-state="idle">待機中</output><button id="settings" type="button" aria-haspopup="dialog">⚙ 設定</button></div>
 </header>
 <main>
   <section aria-label="カメラ映像" class="monitor">
     <div class="monitor-bar"><span id="camera-label">背面カメラ</span><output id="performance" hidden></output></div>
     <div class="view">
-      <video id="video" muted playsinline aria-hidden="true"></video>
-      <canvas id="output" aria-label="現在の映像"></canvas>
+      <div class="source-view">
+        <video id="video" autoplay muted playsinline aria-label="元のカメラ映像"></video>
+        <span class="source-label" aria-hidden="true">元映像</span>
+      </div>
+      <canvas id="output" aria-label="加工済み映像" hidden></canvas>
       <div class="placeholder" id="placeholder">
         <div class="target" aria-hidden="true"><img src="./assets/icons/vision.svg" alt="" width="68" height="68"></div>
         <h2>カメラは停止中</h2>
@@ -45,6 +48,21 @@
   <div class="dialog-head"><h2 id="settings-title">設定</h2><button type="button" data-close>閉じる</button></div>
   <div id="fields"></div>
   <button id="reset" type="button">設定を初期化</button>
+  <details id="diagnostics">
+    <summary>映像の診断</summary>
+    <dl>
+      <dt>カメラ取得状態</dt><dd id="diag-camera"></dd>
+      <dt>動画再生状態</dt><dd id="diag-video"></dd>
+      <dt>動画再生時刻</dt><dd id="diag-time"></dd>
+      <dt>動画フレーム通知回数</dt><dd id="diag-notifications"></dd>
+      <dt>加工描画フレーム数</dt><dd id="diag-draws"></dd>
+      <dt>元映像の最終更新から</dt><dd id="diag-source-age"></dd>
+      <dt>加工描画の最終更新から</dt><dd id="diag-draw-age"></dd>
+      <dt>現在の表示・描画方式</dt><dd id="diag-method"></dd>
+      <dt>実測 FPS</dt><dd id="diag-fps"></dd>
+      <dt>発生したエラー</dt><dd id="diag-error"></dd>
+    </dl>
+  </details>
 </dialog>
 <dialog id="photo-dialog" aria-labelledby="photo-title">
   <div class="dialog-head"><h2 id="photo-title">撮影した画像</h2><button type="button" data-close>閉じる</button></div>

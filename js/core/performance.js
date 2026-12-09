@@ -1,8 +1,27 @@
 import { qualities, speeds } from './settings.js';
 
+export class FrameRate {
+  constructor() { this.reset(); }
+  reset() {
+    this.frames = 0;
+    this.samples = [];
+  }
+  record(now, count = 1) {
+    this.frames += count;
+    this.samples.push({ now, total: this.frames });
+    while (this.samples.length > 1 && now - this.samples[0].now > 1500) this.samples.shift();
+  }
+  value(now) {
+    const first = this.samples[0];
+    const last = this.samples.at(-1);
+    if (!first || now - last.now > 1500 || last.now - first.now < 350) return null;
+    return (last.total - first.total) * 1000 / (last.now - first.now);
+  }
+}
+
 export class PerformanceMonitor {
   reset() {
-    this.samples = [];
+    this.rate = new FrameRate();
     this.overload = 0;
     this.headroom = 0;
     this.level = 0;
@@ -19,10 +38,8 @@ export class PerformanceMonitor {
     };
   }
   record(now, milliseconds, targetFps, adaptive = false) {
-    this.samples.push(now);
-    while (this.samples.length > 1 && now - this.samples[0] > 1500) this.samples.shift();
-    const elapsed = now - this.samples[0];
-    this.fps = elapsed >= 350 ? (this.samples.length - 1) * 1000 / elapsed : null;
+    this.rate.record(now);
+    this.fps = this.rate.value(now);
     this.cost = this.cost === null ? milliseconds : this.cost * 0.85 + milliseconds * 0.15;
     const budget = 1000 / targetFps;
     this.overload = this.cost > budget * (adaptive ? 0.62 : 0.78) ? this.overload + 1 : 0;

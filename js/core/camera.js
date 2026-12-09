@@ -24,6 +24,7 @@ export class Camera {
     this.video = video;
     this.acquire = acquire;
     this.notify = notify;
+    this.lastError = '';
   }
   get state() { return this.#state; }
   get actualFacing() { return this.#stream?.getVideoTracks()[0]?.getSettings?.().facingMode || this.selectedFacing; }
@@ -60,11 +61,18 @@ export class Camera {
     this.#detach();
     this.#publish('idle', message);
   }
+  fail(message, errorName) {
+    ++this.#generation;
+    this.lastError = `${errorName} · ${message}`;
+    this.#detach();
+    this.#publish('error', message);
+  }
   async start(facing, { allowDefault = true } = {}) {
     if (this.#pending) return;
     this.#detach();
     const token = ++this.#generation;
     this.#pending = true;
+    this.lastError = '';
     this.#publish('starting');
     let playing = false;
     try {
@@ -84,20 +92,27 @@ export class Camera {
       this.selectedFacing = selectedFacing;
       for (const track of stream.getTracks()) {
         track.addEventListener('ended', () => {
-          if (token === this.#generation) this.stop('カメラとの接続が切れました。');
+          if (token === this.#generation) {
+            this.lastError = 'カメラとの接続が切れました。';
+            this.stop(this.lastError);
+          }
         }, { once: true });
         if (track.readyState === 'ended') { this.stop('カメラとの接続が切れました。'); return; }
       }
+      this.video.defaultMuted = true;
       this.video.muted = true;
       this.video.playsInline = true;
+      this.video.autoplay = true;
       this.video.srcObject = stream;
       playing = true;
       await this.#play();
       if (token === this.#generation) this.#publish('active');
     } catch (error) {
       if (token === this.#generation) {
-        this.#detach();
-        this.#publish('error', playing ? 'カメラ映像を再生できませんでした。もう一度お試しください。' : cameraError(error));
+        this.fail(
+          playing ? 'カメラ映像を再生できませんでした。もう一度お試しください。' : cameraError(error),
+          error?.name || 'Error'
+        );
       }
     } finally {
       this.#pending = false;

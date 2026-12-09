@@ -45,13 +45,15 @@ python tests/browser.py --duration 600
 
 ## GitHub Pages 公開手順
 
-公開予定先は `https://abadeer-cyber.github.io/cyber-vision/` です。
+配信 URL は [CYBER VISION](https://abadeer-cyber.github.io/cyber-vision/) です。
 
-1. ユーザーが差分、公開、公開ライセンスを承認した後、`Abadeer-cyber/cyber-vision` のルートに差分を取り込みます。確認用 PR があり `main` が未作成の場合は、PR のベースと同じコミットから `main` を作成し、GitHub の既定ブランチを `main` に設定します。既存の `main` がある場合は、最新の状態と `AGENTS.md` を先に確認します。確認用 PR のベースを `main` に変更してから統合します。
+1. 公開承認済みの差分を、既定ブランチ `main` のルートに取り込みます。初期版は PR #1 の統合済みコミットを引き継ぎ、MIT ライセンスを追加しました。
 2. GitHub の **Settings → Pages → Build and deployment** で **Deploy from a branch** を選び、`main` と `/(root)` を指定します。公開リポジトリの無料 Pages を使用します。独自ワークフローや独自ドメインは不要です。
 3. デプロイ後、[公開配信テスト T23](docs/TEST_REPORT.md#公開配信テスト-t23) の操作手順と合格条件に沿って、実際の配信 URL を確認します。
 
-差分を確認する場合は、空の Git 作業ディレクトリで `git apply --check /path/to/cyber-vision-v0.1.0.patch` を実行し、適用可能であれば `git apply /path/to/cyber-vision-v0.1.0.patch` を実行します。公開や main への反映は別の操作です。
+## ライセンス
+
+このプロジェクトは MIT ライセンスで公開しています。[LICENSE](LICENSE)
 
 ## 開発資料
 

@@ -1,0 +1,12 @@
+{
+  "name": "CYBER VISION",
+  "short_name": "CYBER VISION",
+  "lang": "ja",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#050E14",
+  "theme_color": "#050E14",
+  "icons": [{"src":"./assets/icons/vision.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

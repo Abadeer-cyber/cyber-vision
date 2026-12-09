@@ -45,9 +45,9 @@ python tests/browser.py --duration 600
 
 ## GitHub Pages 公開手順
 
-配信 URL は [CYBER VISION](https://abadeer-cyber.github.io/cyber-vision/) です。
+配信予定 URL は `https://abadeer-cyber.github.io/cyber-vision/` です。Ver.0.1.0 のソースは `main` にあり、Pages の有効化は管理者の操作待ちです。[初期公開の記録](docs/TEST_REPORT.md#初期公開の記録)
 
-1. 公開承認済みの差分を、既定ブランチ `main` のルートに取り込みます。初期版は PR #1 の統合済みコミットを引き継ぎ、MIT ライセンスを追加しました。
+1. 初期版は PR #1 の統合済みコミットを引き継ぎ、MIT ライセンスを加えて `main` に反映しました。リポジトリ管理者が **Settings → General → Default branch** で `main` を選び、**Update** で確定します。
 2. GitHub の **Settings → Pages → Build and deployment** で **Deploy from a branch** を選び、`main` と `/(root)` を指定します。公開リポジトリの無料 Pages を使用します。独自ワークフローや独自ドメインは不要です。
 3. デプロイ後、[公開配信テスト T23](docs/TEST_REPORT.md#公開配信テスト-t23) の操作手順と合格条件に沿って、実際の配信 URL を確認します。
 

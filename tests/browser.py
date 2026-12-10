@@ -498,7 +498,7 @@ def moving_video(browser, url):
 def ai_modes(browser, url, fixture, duration=0):
     context = browser.new_context()
     page = context.new_page()
-    page.add_init_script(MOVING_INPUT)
+    page.add_init_script(MOVING_INPUT.replace("}, 110);", "}, 33);"))
     data = base64.b64encode(Path(fixture).read_bytes()).decode()
     requests = []
     context.on("request", lambda r: requests.append((r.method, r.url)))
@@ -556,6 +556,15 @@ def ai_modes(browser, url, fixture, duration=0):
             page.wait_for_function("() => window.renderedText.some(v => /推論 .* FPS/.test(v))")
         if duration:
             print(f"AI 連続動作 {duration} 秒確認",flush=True)
+        else:
+            page.set_viewport_size({"width": 844, "height": 390})
+            page.get_by_role("button", name="AI物体認識", exact=True).click()
+            page.locator("#flip").click()
+            expect(page.locator("#camera-label")).to_have_text("前面カメラ")
+            page.evaluate("window.renderedText.length = 0")
+            page.wait_for_function("() => window.renderedText.some(v => /^猫 [0-9]+%$/.test(v))", timeout=45000)
+            assert page.locator("#video").evaluate("v => v.classList.contains('mirrored')")
+            assert page.evaluate("streams[0].getTracks().every(t => t.readyState === 'ended')")
         assert all(method == "GET" and (target.startswith(url) or target.startswith("blob:"))
                    for method, target in requests), requests
         page.locator("#toggle").click()

@@ -1,3 +1,4 @@
+import { cocoLabels } from './core/coco-labels.js';
 import { cameraUnavailable, canShareFile } from './core/capabilities.js';
 import { Camera } from './core/camera.js';
 import { FrameLoop, videoHasFrame } from './core/frame-loop.js';
@@ -223,6 +224,13 @@ const schema = [
   ['quality', '画質・処理長辺上限', { low: '低 · 480 px', standard: '標準 · 640 px', high: '高 · 960 px' }],
   ['speed', '処理速度', { auto: '自動', eco: '省電力', standard: '標準', fast: '高速' }],
   ['sensitivity', '輪郭感度'],
+  ['motionSensitivity', '動体検知の感度'],
+  ['aiThreshold', 'AI 認識感度（最低信頼度 %）'],
+  ['aiKind', 'AI 認識対象', { all: 'すべて', ...cocoLabels }],
+  ['aiBoxes', 'AI 検出枠を表示'],
+  ['aiText', 'AI 検出ラベルを表示'],
+  ['aiNeon', 'AI にネオン線を重ねる'],
+  ['motionArea', '動体検知の最小面積（解析画素）'],
   ['brightness', '暗視風の明るさ'],
   ['contrast', '暗視風のコントラスト'],
   ['color', 'ネオン色', { green: '緑', cyan: '水色', blue: '青', red: '赤', white: '白', purple: '紫' }],

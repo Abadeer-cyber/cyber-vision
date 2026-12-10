@@ -10,6 +10,10 @@
 
 ## 通信と CSP
 
-文書の meta CSP により、`default-src 'none'`、`connect-src 'none'`、`script-src 'self'`、`style-src 'self'`、`object-src 'none'`、`frame-src 'none'`、`form-action 'none'`、`base-uri 'none'` を指定します。画像とメディアについてはローカルなプレビューとカメラ表示の互換性のため `'self' blob:` を許可します。マニフェストは同一オリジンから読み込みます。インラインスクリプト、eval、外部フォント、広告、アクセス解析、追跡、Service Worker は使用しません。
+Ver.0.1.1 までの文書の meta CSP により、`default-src 'none'`、`connect-src 'none'`、`script-src 'self'`、`style-src 'self'`、`object-src 'none'`、`frame-src 'none'`、`form-action 'none'`、`base-uri 'none'` を指定します。画像とメディアについてはローカルなプレビューとカメラ表示の互換性のため `'self' blob:` を許可します。マニフェストは同一オリジンから読み込みます。インラインスクリプト、eval、外部フォント、広告、アクセス解析、追跡、Service Worker は使用しません。
 
-実行時コードに fetch、XHR、sendBeacon、WebSocket、WebRTC の接続やアップロード処理はありません。getUserMedia は端末の入力デバイスからの取得にだけ使います。[通信試験の記録](TEST_REPORT.md)
+Ver.0.1.1 までの実行時コードに外部通信・アップロード処理はありません。getUserMedia は端末の入力デバイスからの取得にだけ使います。[通信試験の記録](TEST_REPORT.md)
+
+## Ver.0.2.0 の通信変更
+
+CSP の `connect-src` と `worker-src` は同一オリジンを許可し、`script-src` に WASM の実行許可を追加した。AI モードを選択したときだけ、同一オリジンの `js/core/object-worker.js` と補助モジュール、`assets/ai/` の ONNX Runtime の JS・WASM・固定 ONNX モデルを GET する。カメラ映像の RGB バッファーはブラウザー内で Worker に転送し、解析結果もブラウザー内で受け取る。外部 CDN、外部推論、映像・解析結果のアップロードは使用しない。

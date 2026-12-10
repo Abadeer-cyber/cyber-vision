@@ -542,6 +542,16 @@ def ai_modes(browser, url, fixture, duration=0):
         page.locator("#capture").click()
         expect(page.locator("#photo-dialog")).to_be_visible()
         expect(page.locator("#download")).to_have_attribute("download", re.compile(r"_counts\.png$"))
+        assert page.locator("#photo").evaluate("""async image => {
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d');
+          context.drawImage(image, 0, 0);
+          const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+          return data.some((v, i) => i % 4 === 0 && v === 53 && data[i + 1] === 239 && data[i + 2] === 201);
+        }""")
         page.locator("#photo-dialog [data-close]").click()
         page.locator("#settings").click()
         page.locator("#setting-performance").check()

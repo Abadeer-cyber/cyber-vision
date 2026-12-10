@@ -83,7 +83,7 @@ export class Renderer {
     context.fillRect(0, 0, width, height);
     let pixels;
     const frame = {
-      width, height, source, context, signal: session.controller.signal,
+      width, height, source, context, now: started, mirror, signal: session.controller.signal,
       pixels: () => pixels ??= input.getImageData(0, 0, width, height)
     };
     const publish = () => {

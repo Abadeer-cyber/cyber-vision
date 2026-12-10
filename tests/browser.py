@@ -1,5 +1,6 @@
 """検証専用。Python Playwright とローカルの Chromium が必要。"""
 import argparse
+import base64
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +23,7 @@ class ProjectHandler(SimpleHTTPRequestHandler):
         if path == "/cyber-vision/":
             self.path = "/index.html"
         elif re.fullmatch(
-            r"/cyber-vision/(manifest\.webmanifest|assets/icons/[\w-]+\.svg|css/[\w-]+\.css|js(?:/[\w-]+)?/[\w-]+\.js)",
+            r"/cyber-vision/(manifest\.webmanifest|assets/ai/[\w.-]+\.(?:mjs|wasm|onnx)|assets/icons/[\w-]+\.svg|css/[\w-]+\.css|js(?:/[\w-]+)?/[\w-]+\.js)",
             path,
         ):
             self.path = path.removeprefix("/cyber-vision")
@@ -181,7 +182,7 @@ def smoke(browser, url):
     assert page.evaluate("requests[0].audio === false && requests[0].video.facingMode.exact === 'environment'")
     set_perf(page)
     for label, suffix in [("通常", "normal"), ("輪郭線", "edge"), ("ネオン線画", "neon"),
-                          ("暗視風", "night"), ("マトリックス", "matrix")]:
+                          ("暗視風", "night"), ("マトリックス", "matrix"), ("動体検知", "motion")]:
         page.get_by_role("button", name=label, exact=True).click()
         expect(page.locator("#capture")).to_be_enabled()
         layer = page.locator("#video" if suffix == "normal" else "#output")
@@ -196,6 +197,8 @@ def smoke(browser, url):
         if suffix == "night":
             expect(page.locator("#mode-note")).to_contain_text("赤外線")
         capture(page, suffix)
+    page.get_by_role("button", name="マトリックス", exact=True).click()
+    expect(page.locator("#capture")).to_be_enabled()
     page.evaluate("""() => {
       window.shareCalls = 0;
       Object.defineProperty(navigator, 'canShare', {configurable:true, value: ({files}) => files[0].type === 'image/png'});
@@ -244,7 +247,7 @@ def smoke(browser, url):
     page.evaluate("""() => {
       const flip = document.querySelector('#flip');
       flip.click(); flip.click(); flip.click();
-      const buttons = [...document.querySelectorAll('#modes button')];
+      const buttons = [...document.querySelectorAll('#modes button')].slice(0, 6);
       for (let i = 0; i < 40; i++) buttons[i % buttons.length].click();
     }""")
     expect(page.locator("#capture")).to_be_enabled()
@@ -343,7 +346,7 @@ def interrupted_video_and_csp(browser, url):
           const violation = new Promise(resolve => document.addEventListener(
             'securitypolicyviolation', event => resolve(event.effectiveDirective), { once: true }
           ));
-          try { await fetch('./manifest.webmanifest?csp-test'); }
+          try { await fetch('https://example.invalid/csp-test'); }
           catch (error) {
             return error instanceof TypeError && await Promise.race([
               violation, new Promise(resolve => setTimeout(() => resolve('timeout'), 500))
@@ -413,7 +416,7 @@ def moving_video(browser, url):
           return image.naturalWidth === 640 && image.naturalHeight === 480;
         }""")
         page.locator("#photo-dialog [data-close]").click()
-        for label in ["輪郭線", "ネオン線画", "暗視風", "マトリックス"]:
+        for label in ["輪郭線", "ネオン線画", "暗視風", "マトリックス", "動体検知"]:
             page.get_by_role("button", name=label, exact=True).click()
             expect(page.locator("#capture")).to_be_enabled()
             assert_moving_pixels(page, "#output")
@@ -475,7 +478,7 @@ def moving_video(browser, url):
         page.locator("#toggle").click()
         assert not errors and not sockets, (errors, sockets)
         assert len([target for method, target in requests if not target.startswith("blob:")]) == initial
-        print("動く模擬映像: 全5モードで画素更新、切替・通知停止・時刻停止・両種の停止検知と手動再開・追加通信0件", flush=True)
+        print("動く模擬映像: 既存5モードと動体検知で画素更新、切替・通知停止・時刻停止・両種の停止検知と手動再開・追加通信0件", flush=True)
     except Exception:
         print(page.evaluate("""() => {
           const v = document.querySelector('#video');
@@ -487,6 +490,79 @@ def moving_video(browser, url):
             tracks: streams.map(s => s.getTracks().map(t => t.readyState))
           };
         }"""), flush=True)
+        raise
+    finally:
+        context.close()
+
+
+def ai_modes(browser, url, fixture, duration=0):
+    context = browser.new_context()
+    page = context.new_page()
+    page.add_init_script(MOVING_INPUT)
+    data = base64.b64encode(Path(fixture).read_bytes()).decode()
+    requests = []
+    context.on("request", lambda r: requests.append((r.method, r.url)))
+    payload = json.dumps(data)
+    page.add_init_script("""
+      const objectImage = new Image();
+      const original = HTMLCanvasElement.prototype.captureStream;
+      HTMLCanvasElement.prototype.captureStream = function (...args) {
+        const ctx = this.getContext('2d');
+        const fill = ctx.fillRect.bind(ctx);
+        ctx.fillRect = (...coordinates) => {
+          fill(...coordinates);
+          if (objectImage.complete && objectImage.naturalWidth) {
+            ctx.drawImage(objectImage, 0, 0, this.width, this.height);
+          }
+        };
+        return original.apply(this, args);
+      };
+      const text = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (value, ...values) {
+        if (this.canvas !== document.querySelector('#output') && typeof value === 'string') {
+          (window.renderedText ??= []).push(value);
+          if (window.renderedText.length > 1000) window.renderedText.shift();
+        }
+        return text.call(this, value, ...values);
+      };
+    """ + "objectImage.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(" + payload + "), c => c.charCodeAt(0))], {type: 'image/jpeg'}));")
+    try:
+        page.goto(url)
+        start(page)
+        assert not any("/assets/ai/" in target for _, target in requests)
+        context.route("**/*.onnx", lambda route: route.abort())
+        page.get_by_role("button", name="AI物体認識", exact=True).click()
+        page.wait_for_function("() => window.renderedText?.some(v => v.includes('推論失敗'))", timeout=30000)
+        expect(page.locator("#capture")).to_be_enabled()
+        context.unroute("**/*.onnx")
+        page.get_by_role("button", name="AI物体カウント", exact=True).click()
+        page.wait_for_function("() => window.renderedText?.some(v => /^検出 [1-9] 件 · 推論/.test(v))", timeout=45000)
+        assert page.evaluate("window.renderedText.some(v => /猫.*件/.test(v))")
+        page.wait_for_function("() => window.renderedText?.some(v => /推論 .* FPS/.test(v))")
+        page.locator("#capture").click()
+        expect(page.locator("#photo-dialog")).to_be_visible()
+        expect(page.locator("#download")).to_have_attribute("download", re.compile(r"_counts\.png$"))
+        page.locator("#photo-dialog [data-close]").click()
+        page.locator("#settings").click()
+        page.locator("#setting-performance").check()
+        page.locator("#settings-dialog [data-close]").click()
+        print("AI perf:",page.evaluate("window.renderedText.filter(v => /推論 .* FPS/.test(v)).at(-1)"),
+              page.locator("#performance").inner_text(),flush=True)
+        end = monotonic() + duration
+        while monotonic() < end:
+            page.evaluate("window.renderedText.length = 0")
+            page.wait_for_timeout(min(20000, max(1, int((end - monotonic()) * 1000) + 1)))
+            expect(page.locator("#status")).to_have_text("動作中")
+            page.wait_for_function("() => window.renderedText.some(v => /推論 .* FPS/.test(v))")
+        if duration:
+            print(f"AI 連続動作 {duration} 秒確認",flush=True)
+        assert all(method == "GET" and (target.startswith(url) or target.startswith("blob:"))
+                   for method, target in requests), requests
+        page.locator("#toggle").click()
+        assert page.evaluate("streams.every(s => s.getTracks().every(t => t.readyState === 'ended'))")
+        print("AI 2モード: 遅延取得、失敗時の映像保持、モード切替後の実推論・集計・同一オリジン GET を確認", flush=True)
+    except Exception:
+        print(page.evaluate("window.renderedText?.slice(-5)"), requests, flush=True)
         raise
     finally:
         context.close()
@@ -598,6 +674,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=int, default=0, help="ネオン線画の連続動作検証秒数")
     parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
+    parser.add_argument("--ai-fixture", help="AI 試験に使うローカル COCO 画像（000000039769.jpg）")
+    parser.add_argument("--ai-duration", type=int, default=0)
     args = parser.parse_args()
     handler = partial(ProjectHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -609,12 +687,14 @@ def main():
                 if args.engine == "webkit":
                     with playwright.webkit.launch() as browser:
                         moving_video(browser, url)
+                        if args.ai_fixture: ai_modes(browser, url, args.ai_fixture, args.ai_duration)
                     return
                 browser = playwright.chromium.launch(
                     executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
                     args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
                 )
                 moving_video(browser, url)
+                if args.ai_fixture: ai_modes(browser, url, args.ai_fixture, args.ai_duration)
                 smoke(browser, url)
                 interrupted_video_and_csp(browser, url)
                 pixels_and_manifest(browser, url)

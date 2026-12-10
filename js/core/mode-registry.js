@@ -7,6 +7,8 @@ import motion from '../modes/motion.js';
 
 import { objects, counts } from '../modes/objects.js';
 
-export const modes = new Map([normal, edge, neon, night, matrix, motion, objects, counts].map((mode) => [mode.id, {
+import { depthModes } from '../modes/depth.js';
+
+export const modes = new Map([normal, edge, neon, night, matrix, motion, objects, counts, ...depthModes].map((mode) => [mode.id, {
   capabilities: ['canvas2d'], ...mode
 }]));

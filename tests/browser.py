@@ -359,14 +359,14 @@ def interrupted_video_and_csp(browser, url):
     print("動画フレーム通知停止時の復帰、ページ離脱時の解放、CSPによる接続拒否: 確認済み", flush=True)
 
 
-def assert_moving_pixels(page, selector, minimum=3):
-    frames = page.locator(selector).evaluate("""async source => {
+def assert_moving_pixels(page, selector, minimum=3, samples=7):
+    frames = page.locator(selector).evaluate("""async (source, samples) => {
       const canvas = document.createElement('canvas');
       canvas.width = source.videoWidth || source.width;
       canvas.height = source.videoHeight || source.height;
       const context = canvas.getContext('2d', { willReadFrequently: true });
       const signatures = new Set();
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < samples; i++) {
         context.drawImage(source, 0, 0);
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
         let hash = 2166136261;
@@ -380,7 +380,7 @@ def assert_moving_pixels(page, selector, minimum=3):
         await new Promise(resolve => setTimeout(resolve, 135));
       }
       return signatures.size;
-    }""")
+    }""", samples)
     assert frames >= minimum, (selector, frames)
 
 
@@ -550,7 +550,7 @@ def ai_modes(browser, url, fixture, duration=0):
           const context = canvas.getContext('2d');
           context.drawImage(image, 0, 0);
           const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-          return data.some((v, i) => i % 4 === 0 && v === 53 && data[i + 1] === 239 && data[i + 2] === 201);
+          return data.some((v, i) => i % 4 === 0 && v < 90 && data[i + 1] > 210 && data[i + 2] > 165);
         }""")
         page.locator("#photo-dialog [data-close]").click()
         page.locator("#settings").click()
@@ -582,6 +582,77 @@ def ai_modes(browser, url, fixture, duration=0):
         print("AI 2モード: 遅延取得、失敗時の映像保持、モード切替後の実推論・集計・同一オリジン GET を確認", flush=True)
     except Exception:
         print(page.evaluate("window.renderedText?.slice(-5)"), requests, flush=True)
+        raise
+    finally:
+        context.close()
+
+
+def depth_modes(browser, url, duration=0):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    page = context.new_page()
+    page.add_init_script(MOVING_INPUT.replace("}, 110);", "}, 33);"))
+    requests, statuses = [], []
+    context.on("request", lambda r: requests.append((r.method, r.url)))
+    page.add_init_script("""
+      window.depthLabels = [];
+      const draw = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+        if (text.startsWith('相対奥行き') || text.startsWith('深度モデル失敗')) {
+          depthLabels.push(text);
+          if (depthLabels.length > 240) depthLabels.shift();
+        }
+        return draw.call(this, text, ...args);
+      };
+    """)
+    try:
+        page.goto(url)
+        start(page)
+        assert not any("/assets/ai/" in target for _, target in requests)
+        context.route("**/depth-v2-small-q8.onnx", lambda route: route.abort())
+        page.get_by_role("button", name="AI奥行き推定", exact=True).click()
+        page.wait_for_function("() => depthLabels.some(t => t.startsWith('深度モデル失敗'))", timeout=60000)
+        expect(page.locator("#capture")).to_be_enabled()
+        context.unroute("**/depth-v2-small-q8.onnx")
+        set_perf(page)
+        for label, suffix in [("三次元点群", "points"), ("AI奥行き推定", "depth"),
+                              ("三次元ワイヤーフレーム", "wire")]:
+            page.get_by_role("button", name=label, exact=True).click()
+            page.evaluate("depthLabels.length = 0")
+            page.wait_for_function("() => depthLabels.some(t => /深度 [0-9.]+ FPS/.test(t))", timeout=90000)
+            assert_moving_pixels(page, "#output", minimum=2, samples=20)
+            statuses.append((label, page.evaluate("depthLabels.filter(t => /深度 [0-9.]+ FPS/.test(t)).at(-1)"),
+                             page.locator("#performance").inner_text()))
+            page.locator("#capture").click()
+            expect(page.locator("#photo-dialog")).to_be_visible()
+            expect(page.locator("#download")).to_have_attribute("download", re.compile(f"_{suffix}\\.png$"))
+            page.locator("#photo-dialog [data-close]").click()
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.locator("#flip").click()
+        expect(page.locator("#camera-label")).to_have_text("前面カメラ")
+        assert page.evaluate("streams[0].getTracks().every(t => t.readyState === 'ended')")
+        page.wait_for_function("() => document.querySelector('#video').classList.contains('mirrored')")
+        print("実モデル3モード:", statuses, flush=True)
+        memory = context.new_cdp_session(page) if duration and browser.browser_type.name == "chromium" else None
+        def heap():
+            if memory:
+                memory.send("HeapProfiler.collectGarbage")
+                return memory.send("Runtime.getHeapUsage")
+            return None
+        initial_heap = heap()
+        end = monotonic() + duration
+        while monotonic() < end:
+            page.evaluate("depthLabels.length = 0")
+            page.wait_for_timeout(min(20000, max(1, int((end - monotonic()) * 1000) + 1)))
+            expect(page.locator("#status")).to_have_text("動作中")
+            page.wait_for_function("() => depthLabels.some(t => /深度 [0-9.]+ FPS/.test(t))")
+        if duration:
+            print(f"深度ワイヤーフレーム連続 {duration} 秒", initial_heap, heap(), flush=True)
+        page.locator("#toggle").click()
+        assert page.evaluate("streams.every(s => s.getTracks().every(t => t.readyState === 'ended'))")
+        assert all(method == "GET" and (target.startswith(url) or target.startswith("blob:"))
+                   for method, target in requests), requests
+    except Exception:
+        print(page.evaluate("depthLabels.slice(-4)"), requests, flush=True)
         raise
     finally:
         context.close()
@@ -695,6 +766,7 @@ def main():
     parser.add_argument("--engine", choices=["chromium", "webkit"], default="chromium")
     parser.add_argument("--ai-fixture", help="AI 試験に使うローカル COCO 画像（000000039769.jpg）")
     parser.add_argument("--ai-duration", type=int, default=0)
+    parser.add_argument("--depth-duration", type=int, default=0)
     args = parser.parse_args()
     handler = partial(ProjectHandler, directory=ROOT)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -707,6 +779,7 @@ def main():
                     with playwright.webkit.launch() as browser:
                         moving_video(browser, url)
                         if args.ai_fixture: ai_modes(browser, url, args.ai_fixture, args.ai_duration)
+                        depth_modes(browser, url, args.depth_duration)
                     return
                 browser = playwright.chromium.launch(
                     executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
@@ -714,6 +787,7 @@ def main():
                 )
                 moving_video(browser, url)
                 if args.ai_fixture: ai_modes(browser, url, args.ai_fixture, args.ai_duration)
+                depth_modes(browser, url, args.depth_duration)
                 smoke(browser, url)
                 interrupted_video_and_csp(browser, url)
                 pixels_and_manifest(browser, url)

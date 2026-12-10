@@ -4,16 +4,25 @@ export const colors = { green: [53, 255, 124], cyan: [54, 235, 255], blue: [61, 
 export const qualities = { low: 480, standard: 640, high: 960 };
 export const speeds = { auto: 20, eco: 10, standard: 20, fast: 30 };
 export const defaults = Object.freeze({
+  meshDensity: 'medium', sceneMesh: 'triangles', sceneBackground: 'navy', sceneColor: 'cyan',
+  depthStyle: 'color', depthStrength: 50, depthSmooth: 55, sceneGlow: 55, sceneEdges: 35,
+  sceneOverlay: 0, sceneFade: 65, sceneLine: 1, sceneView: 12, scenePitch: 0, pointSize: 2,
   quality: 'standard', sensitivity: 50, brightness: 1, contrast: 1, opacity: 100,
   color: 'cyan', speed: 'auto', density: 60, fontSize: 12, mirror: true,
   performance: false, motionSensitivity: 50, motionArea: 12, aiThreshold: 50, aiKind: 'all', aiBoxes: true, aiText: true, aiNeon: false, overlay: false, glow: true
 });
 export const ranges = {
+  depthStrength: [0,100,1], depthSmooth: [0,95,1], sceneGlow: [0,100,1],
+  sceneEdges: [0,100,1], sceneOverlay: [0,100,1], sceneFade: [0,100,1],
+  sceneLine: [.5,4,.5], sceneView: [-65,65,1], scenePitch: [-55,55,1], pointSize: [1,8,1],
   sensitivity: [0, 100, 1], brightness: [0.5, 3, 0.1], contrast: [0.5, 2, 0.1],
   opacity: [0, 100, 1], density: [20, 120, 1], fontSize: [6, 24, 1], motionSensitivity: [0, 100, 1], motionArea: [4, 160, 1], aiThreshold: [15, 95, 1]
 };
 export const storageKey = 'cyber-vision.settings.v1';
-const choices = { quality: qualities, color: colors, speed: speeds, aiKind: { all: true, ...cocoLabels } };
+const choices = {
+  meshDensity: { low: 1, medium: 1, high: 1 }, sceneMesh: { triangles: 1, quads: 1 },
+  sceneBackground: { navy: 1, black: 1, video: 1 }, sceneColor: colors,
+  depthStyle: { color: 1, gray: 1, contour: 1 }, quality: qualities, color: colors, speed: speeds, aiKind: { all: true, ...cocoLabels } };
 export function normalize(value) {
   const result = { ...defaults };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result;

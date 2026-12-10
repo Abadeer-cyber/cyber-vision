@@ -359,8 +359,8 @@ def interrupted_video_and_csp(browser, url):
     print("動画フレーム通知停止時の復帰、ページ離脱時の解放、CSPによる接続拒否: 確認済み", flush=True)
 
 
-def assert_moving_pixels(page, selector, minimum=3, samples=7):
-    frames = page.locator(selector).evaluate("""async (source, samples) => {
+def assert_moving_pixels(page, selector, minimum=3, samples=7, skip_top=0):
+    frames = page.locator(selector).evaluate("""async (source, { samples, skipTop }) => {
       const canvas = document.createElement('canvas');
       canvas.width = source.videoWidth || source.width;
       canvas.height = source.videoHeight || source.height;
@@ -368,7 +368,7 @@ def assert_moving_pixels(page, selector, minimum=3, samples=7):
       const signatures = new Set();
       for (let i = 0; i < samples; i++) {
         context.drawImage(source, 0, 0);
-        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        const pixels = context.getImageData(0, skipTop, canvas.width, canvas.height - skipTop).data;
         let hash = 2166136261;
         let nonzero = false;
         for (let i = 0; i < pixels.length; i += 12) {
@@ -380,7 +380,7 @@ def assert_moving_pixels(page, selector, minimum=3, samples=7):
         await new Promise(resolve => setTimeout(resolve, 135));
       }
       return signatures.size;
-    }""", samples)
+    }""", {"samples": samples, "skipTop": skip_top})
     assert frames >= minimum, (selector, frames)
 
 
@@ -619,18 +619,24 @@ def depth_modes(browser, url, duration=0):
             page.get_by_role("button", name=label, exact=True).click()
             page.evaluate("depthLabels.length = 0")
             page.wait_for_function("() => depthLabels.some(t => /深度 [0-9.]+ FPS/.test(t))", timeout=90000)
-            assert_moving_pixels(page, "#output", minimum=2, samples=20)
+            assert_moving_pixels(page, "#output", minimum=2, samples=20, skip_top=24)
             statuses.append((label, page.evaluate("depthLabels.filter(t => /深度 [0-9.]+ FPS/.test(t)).at(-1)"),
                              page.locator("#performance").inner_text()))
             page.locator("#capture").click()
             expect(page.locator("#photo-dialog")).to_be_visible()
             expect(page.locator("#download")).to_have_attribute("download", re.compile(f"_{suffix}\\.png$"))
+            assert page.locator("#photo").evaluate("""async image => {
+              await image.decode();
+              return image.naturalWidth > 100 && image.naturalHeight > 100;
+            }""")
             page.locator("#photo-dialog [data-close]").click()
         page.set_viewport_size({"width": 844, "height": 390})
         page.locator("#flip").click()
         expect(page.locator("#camera-label")).to_have_text("前面カメラ")
         assert page.evaluate("streams[0].getTracks().every(t => t.readyState === 'ended')")
         page.wait_for_function("() => document.querySelector('#video').classList.contains('mirrored')")
+        page.evaluate("depthLabels.length = 0")
+        page.wait_for_function("() => depthLabels.some(t => /深度 [0-9.]+ FPS/.test(t))", timeout=90000)
         print("実モデル3モード:", statuses, flush=True)
         memory = context.new_cdp_session(page) if duration and browser.browser_type.name == "chromium" else None
         def heap():

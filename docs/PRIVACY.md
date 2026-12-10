@@ -20,4 +20,4 @@ CSP の `connect-src` と `worker-src` は同一オリジンを許可し、`scri
 
 ## Ver.0.3.0 の深度モデル取得
 
-選択時のみ、既存と同じ Worker と ONNX Runtime に加えて、同一オリジンの `assets/ai/depth-v2-small-q8.onnx`（27,258,801 B）を GET する。CSP の追加緩和は行わず、カメラフレームと推定深度はブラウザー内の Worker メッセージで扱う。深度結果や画像の外部送信は発生しない。
+選択時のみ、既存と同じ Worker と ONNX Runtime に加えて、同一オリジンの `assets/ai/depth-v2-small-q8.onnx`（27,258,801 B）を GET する。既存のランタイム・WASM が未取得の場合、重みとランタイム3ファイルを合わせて38,578,355 B（アプリ側 JS と HTTP ヘッダーを除く）。CSP の追加緩和は行わず、カメラフレームと推定深度はブラウザー内の Worker メッセージで扱う。深度結果や画像の外部送信は発生しない。
